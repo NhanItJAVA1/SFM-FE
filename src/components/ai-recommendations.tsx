@@ -70,13 +70,12 @@ export function AIRecommendations({ recommendations }: { recommendations: AIReco
             }}
             style={[styles.page, { width: width || 220 }]}
           >
-            <Text style={[styles.message, { color: theme.primary }]}>{priorityLabels[recommendation.priority] ?? recommendation.priority}</Text>
-            <Text accessibilityRole="header" style={[styles.title, { color: theme.text }]}>{recommendation.title}</Text>
-            <Text style={[styles.message, { color: theme.textMuted }]}>{recommendation.message}</Text>
-            <Text style={[styles.action, { color: theme.text }]}>{recommendation.action}</Text>
-            {recommendation.actionTarget === 'budgets' || recommendation.actionTarget === 'transactions' ? (
-              <Pressable accessibilityRole="button" style={styles.actionButton} onPress={() => router.navigate(recommendation.actionTarget === 'budgets' ? '/(tabs)/budgets' : '/(tabs)/transactions')}>
-                <Text style={[styles.action, { color: theme.primary }]}>{recommendation.actionTarget === 'budgets' ? 'Xem ngân sách' : 'Xem giao dịch'}</Text>
+            <Text numberOfLines={1} style={[styles.priority, { color: theme.primary }]}>{priorityLabels[recommendation.priority] ?? recommendation.priority}</Text>
+            <Text numberOfLines={2} style={[styles.message, { color: theme.textMuted }]}>{recommendation.message}</Text>
+            <Text numberOfLines={2} style={[styles.action, { color: theme.text }]}>{recommendation.action}</Text>
+            {recommendation.actionTarget === 'budgets' ? (
+              <Pressable accessibilityRole="button" style={styles.actionButton} onPress={() => router.navigate('/(tabs)/budgets')}>
+                <Text numberOfLines={1} style={[styles.actionLink, { color: theme.primary }]}>Xem ngân sách</Text>
               </Pressable>
             ) : null}
           </View>
@@ -109,10 +108,11 @@ const styles = StyleSheet.create({
   viewport: { flexGrow: 0, minWidth: 0 },
   track: { alignItems: 'flex-start' },
   page: { flexShrink: 0, paddingRight: 4 },
-  title: { ...Typography.caption, fontWeight: '600' },
-  message: { ...Typography.caption, marginTop: 3 },
-  action: { ...Typography.caption, marginTop: 6, fontWeight: '500' },
-  actionButton: { alignSelf: 'flex-start', paddingVertical: 6, paddingRight: 8 },
+  priority: { ...Typography.caption, fontSize: 10, fontWeight: '600' },
+  message: { ...Typography.caption, marginTop: 2 },
+  action: { ...Typography.caption, marginTop: 4, fontWeight: '500' },
+  actionButton: { alignSelf: 'flex-start', paddingVertical: 4, paddingRight: 8 },
+  actionLink: { ...Typography.caption, fontWeight: '600' },
   pagination: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, marginTop: 4 },
   indicatorButton: { width: 12, height: 14, flexShrink: 1, justifyContent: 'center' },
   indicatorButtonActive: { width: 24 },
