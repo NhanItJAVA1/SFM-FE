@@ -457,6 +457,8 @@ function createMarkdownStyles(theme: AppTheme, regularFont: TextStyle, semiboldF
   return StyleSheet.create({
     body: { ...Typography.body, ...regularFont, color: theme.text },
     bullet_list: { marginVertical: 4 },
+    bullet_list_content: { flex: 1 },
+    bullet_list_icon: { marginLeft: 0, marginRight: 8 },
     code_inline: {
       backgroundColor: theme.cardAlt,
       borderRadius: 4,
@@ -477,8 +479,15 @@ function createMarkdownStyles(theme: AppTheme, regularFont: TextStyle, semiboldF
     heading2: { ...Typography.section, ...semiboldFont, color: theme.text, marginBottom: 7, marginTop: 8 },
     heading3: { ...Typography.bodyLarge, ...semiboldFont, color: theme.text, marginBottom: 6, marginTop: 7 },
     hr: { backgroundColor: theme.border, height: 1, marginVertical: 10 },
-    list_item: { color: theme.text, marginVertical: 2 },
+    list_item: {
+      color: theme.text,
+      flexDirection: 'row',
+      justifyContent: 'flex-start',
+      marginVertical: 2,
+    },
     ordered_list: { marginVertical: 4 },
+    ordered_list_content: { flex: 1 },
+    ordered_list_icon: { marginLeft: 0, marginRight: 8 },
     paragraph: { ...Typography.body, ...regularFont, color: theme.text, marginBottom: 7, marginTop: 0 },
     strong: { ...semiboldFont, color: theme.text },
     table: { borderColor: theme.border, borderRadius: 8, borderWidth: 1, marginVertical: 8 },
