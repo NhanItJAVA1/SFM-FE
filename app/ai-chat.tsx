@@ -1,20 +1,22 @@
+import { Typography } from '@/theme/typography';
+import { AppText as Text, AppTextInput as TextInput, useInterFont } from '@/components/app-text';
 import { router } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
-import { type ReactNode, useMemo, useRef, useState } from 'react';
+import { type ComponentRef, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
+  type TextStyle,
   View,
 } from 'react-native';
 import Markdown from 'react-native-markdown-display';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, Ellipse, RadialGradient, Rect, Stop } from 'react-native-svg';
 
 import { aiApi } from '@/api/aiApi';
@@ -41,21 +43,41 @@ function createMessageId() {
 
 export default function AIChatScreen() {
   const theme = useAppTheme();
+  const insets = useSafeAreaInsets();
   const styles = useMemo(() => createStyles(theme), [theme]);
-  const markdownStyles = useMemo(() => createMarkdownStyles(theme), [theme]);
+  const regularFont = useInterFont();
+  const semiboldFont = useInterFont('600');
+  const markdownStyles = useMemo(() => createMarkdownStyles(theme, regularFont, semiboldFont), [theme, regularFont, semiboldFont]);
   const markdownRules = useMemo(() => createMarkdownRules(styles), [styles]);
-  const scrollRef = useRef<ScrollView | null>(null);
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const scrollFrame = useRef<number | null>(null);
   const user = getAuthUser();
   const displayName = user?.displayName ?? user?.username ?? 'bạn';
   const [question, setQuestion] = useState('');
   const [isSending, setIsSending] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [keyboardVisible, setKeyboardVisible] = useState(() => Keyboard.isVisible());
 
-  function scrollToBottom() {
-    requestAnimationFrame(() => {
+  const scrollToBottom = useCallback(() => {
+    if (scrollFrame.current !== null) cancelAnimationFrame(scrollFrame.current);
+    scrollFrame.current = requestAnimationFrame(() => {
+      scrollFrame.current = null;
       scrollRef.current?.scrollToEnd({ animated: true });
     });
-  }
+  }, []);
+
+  useEffect(() => {
+    const shown = Platform.OS === 'web' ? null : Keyboard.addListener('keyboardDidShow', () => {
+      setKeyboardVisible(true);
+      scrollToBottom();
+    });
+    const hidden = Platform.OS === 'web' ? null : Keyboard.addListener('keyboardDidHide', () => setKeyboardVisible(false));
+    return () => {
+      shown?.remove();
+      hidden?.remove();
+      if (scrollFrame.current !== null) cancelAnimationFrame(scrollFrame.current);
+    };
+  }, [scrollToBottom]);
 
   async function sendQuestion(nextQuestion = question) {
     const trimmedQuestion = nextQuestion.trim();
@@ -96,7 +118,11 @@ export default function AIChatScreen() {
     <FocusedScreenTransition style={styles.screen}>
       <SafeAreaView style={styles.screen} edges={['top']}>
         <AuroraChatBackground theme={theme} />
-        <KeyboardAvoidingView behavior={Platform.select({ ios: 'padding', default: undefined })} style={styles.chatLayer}>
+        <KeyboardAvoidingView
+          enabled={Platform.OS !== 'web'}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={styles.chatLayer}
+        >
           <View style={styles.header}>
             <Pressable onPress={() => router.back()} hitSlop={12} style={styles.headerIconButton}>
               <SymbolView
@@ -117,8 +143,11 @@ export default function AIChatScreen() {
 
           <ScrollView
             ref={scrollRef}
+            style={styles.messagesViewport}
             contentContainerStyle={[styles.messagesContent, messages.length === 0 && !isSending && styles.emptyMessagesContent]}
             keyboardShouldPersistTaps="handled"
+            keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+            onLayout={scrollToBottom}
             onContentSizeChange={scrollToBottom}
             showsVerticalScrollIndicator={false}
           >
@@ -146,9 +175,10 @@ export default function AIChatScreen() {
             ) : null}
           </ScrollView>
 
-          <View style={styles.footer}>
+          <View style={[styles.footer, { paddingBottom: keyboardVisible ? 10 : Math.max(insets.bottom, 12) }]}>
             <View style={styles.inputRow}>
               <TextInput
+                accessibilityLabel="Tin nhắn cho trợ lý tài chính AI"
                 multiline
                 editable={!isSending}
                 placeholder="Hỏi AI về tài chính của bạn..."
@@ -156,8 +186,11 @@ export default function AIChatScreen() {
                 style={styles.input}
                 value={question}
                 onChangeText={setQuestion}
+                onFocus={scrollToBottom}
               />
               <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Gửi tin nhắn"
                 style={[styles.sendButton, (!question.trim() || isSending) && styles.sendButtonDisabled]}
                 onPress={() => sendQuestion()}
                 disabled={!question.trim() || isSending}
@@ -277,13 +310,14 @@ function AIAnswer({
 function createStyles(theme: AppTheme) {
   return StyleSheet.create({
     screen: { backgroundColor: theme.screen, flex: 1 },
-    chatLayer: { flex: 1 },
+    chatLayer: { flex: 1, minHeight: 0 },
     header: {
       alignItems: 'center',
       backgroundColor: 'transparent',
       flexDirection: 'row',
       gap: 12,
       minHeight: 70,
+      flexShrink: 0,
       paddingHorizontal: 14,
     },
     headerIconButton: {
@@ -298,8 +332,8 @@ function createStyles(theme: AppTheme) {
     },
     headerFallbackIcon: { color: theme.text, fontSize: 30, lineHeight: 32 },
     headerTitleWrap: { flex: 1 },
-    headerTitle: { color: theme.text, fontSize: 18, fontWeight: '900' },
-    headerSubtitle: { color: theme.textMuted, fontSize: 12, fontWeight: '700', marginTop: 2 },
+    headerTitle: { ...Typography.title, color: theme.text },
+    headerSubtitle: { ...Typography.caption, color: theme.textMuted, marginTop: 2 },
     aiMark: {
       alignItems: 'center',
       backgroundColor: theme.primary,
@@ -308,7 +342,8 @@ function createStyles(theme: AppTheme) {
       justifyContent: 'center',
       width: 36,
     },
-    aiMarkText: { color: theme.textInverse, fontSize: 13, fontWeight: '900' },
+    aiMarkText: { color: theme.textInverse, fontSize: 13, fontWeight: '600' },
+    messagesViewport: { flex: 1, minHeight: 0 },
     messagesContent: { flexGrow: 1, gap: 14, padding: 14, paddingBottom: 18 },
     emptyMessagesContent: { justifyContent: 'center' },
     initialPrompt: {
@@ -321,21 +356,21 @@ function createStyles(theme: AppTheme) {
     initialEyebrow: {
       color: theme.primary,
       fontSize: 12,
-      fontWeight: '900',
+      fontWeight: '600',
       letterSpacing: 0.8,
       marginBottom: 10,
     },
     initialTitle: {
       color: theme.text,
       fontSize: 29,
-      fontWeight: '900',
+      fontWeight: '600',
       lineHeight: 35,
       textAlign: 'center',
     },
     initialSubtitle: {
       color: theme.textMuted,
       fontSize: 15,
-      fontWeight: '700',
+      fontWeight: '600',
       lineHeight: 22,
       marginTop: 8,
       textAlign: 'center',
@@ -355,25 +390,25 @@ function createStyles(theme: AppTheme) {
       paddingHorizontal: 15,
       paddingVertical: 12,
     },
-    quickOptionText: { color: theme.text, fontSize: 14, fontWeight: '800', lineHeight: 20, textAlign: 'center' },
+    quickOptionText: { color: theme.text, fontSize: 14, fontWeight: '600', lineHeight: 20, textAlign: 'center' },
     bubbleRow: { flexDirection: 'row' },
     assistantRow: { justifyContent: 'flex-start' },
     userRow: { justifyContent: 'flex-end' },
     bubble: { borderRadius: 8, maxWidth: '88%', padding: 13 },
     assistantBubble: { backgroundColor: theme.card, borderColor: theme.border, borderWidth: 1, width: '88%' },
     userBubble: { backgroundColor: theme.primary },
-    userMessageText: { color: theme.textInverse, fontSize: 15, fontWeight: '700', lineHeight: 21 },
+    userMessageText: { color: theme.textInverse, fontSize: 15, fontWeight: '600', lineHeight: 21 },
     markdownTableScroll: { marginVertical: 8, maxWidth: '100%' },
     markdownTable: { minWidth: 460 },
     loadingBubble: { alignItems: 'center', flexDirection: 'row', gap: 10 },
-    loadingText: { color: theme.textMuted, fontSize: 13, fontWeight: '800' },
+    loadingText: { color: theme.textMuted, fontSize: 13, fontWeight: '600' },
     footer: {
+      flexShrink: 0,
       backgroundColor: `${theme.screen}e8`,
       borderTopColor: theme.borderOverlay,
       borderTopWidth: StyleSheet.hairlineWidth,
       gap: 10,
       padding: 12,
-      paddingBottom: Platform.select({ ios: 18, default: 12 }),
     },
     inputRow: { alignItems: 'flex-end', flexDirection: 'row', gap: 10 },
     input: {
@@ -398,7 +433,7 @@ function createStyles(theme: AppTheme) {
       width: 48,
     },
     sendButtonDisabled: { opacity: 0.45 },
-    sendFallbackIcon: { color: theme.textInverse, fontSize: 20, fontWeight: '900' },
+    sendFallbackIcon: { color: theme.textInverse, fontSize: 20, fontWeight: '600' },
   });
 }
 
@@ -418,10 +453,12 @@ function createMarkdownRules(styles: ReturnType<typeof createStyles>) {
   };
 }
 
-function createMarkdownStyles(theme: AppTheme) {
+function createMarkdownStyles(theme: AppTheme, regularFont: TextStyle, semiboldFont: TextStyle) {
   return StyleSheet.create({
-    body: { color: theme.text, fontSize: 14, fontWeight: '600', lineHeight: 21 },
+    body: { ...Typography.body, ...regularFont, color: theme.text },
     bullet_list: { marginVertical: 4 },
+    bullet_list_content: { flex: 1 },
+    bullet_list_icon: { marginLeft: 0, marginRight: 8 },
     code_inline: {
       backgroundColor: theme.cardAlt,
       borderRadius: 4,
@@ -438,22 +475,29 @@ function createMarkdownStyles(theme: AppTheme) {
       fontSize: 12,
       padding: 10,
     },
-    heading1: { color: theme.text, fontSize: 20, fontWeight: '900', lineHeight: 27, marginBottom: 8, marginTop: 8 },
-    heading2: { color: theme.text, fontSize: 18, fontWeight: '900', lineHeight: 25, marginBottom: 7, marginTop: 8 },
-    heading3: { color: theme.text, fontSize: 16, fontWeight: '900', lineHeight: 22, marginBottom: 6, marginTop: 7 },
+    heading1: { ...Typography.title, ...semiboldFont, color: theme.text, marginBottom: 8, marginTop: 8 },
+    heading2: { ...Typography.section, ...semiboldFont, color: theme.text, marginBottom: 7, marginTop: 8 },
+    heading3: { ...Typography.bodyLarge, ...semiboldFont, color: theme.text, marginBottom: 6, marginTop: 7 },
     hr: { backgroundColor: theme.border, height: 1, marginVertical: 10 },
-    list_item: { color: theme.text, marginVertical: 2 },
+    list_item: {
+      color: theme.text,
+      flexDirection: 'row',
+      justifyContent: 'flex-start',
+      marginVertical: 2,
+    },
     ordered_list: { marginVertical: 4 },
-    paragraph: { color: theme.text, fontSize: 14, fontWeight: '600', lineHeight: 21, marginBottom: 7, marginTop: 0 },
-    strong: { color: theme.text, fontWeight: '900' },
+    ordered_list_content: { flex: 1 },
+    ordered_list_icon: { marginLeft: 0, marginRight: 8 },
+    paragraph: { ...Typography.body, ...regularFont, color: theme.text, marginBottom: 7, marginTop: 0 },
+    strong: { ...semiboldFont, color: theme.text },
     table: { borderColor: theme.border, borderRadius: 8, borderWidth: 1, marginVertical: 8 },
-    td: { borderColor: theme.border, color: theme.text, fontSize: 12, lineHeight: 17, padding: 6 },
+    td: { ...Typography.caption, ...regularFont, borderColor: theme.border, color: theme.text, padding: 6 },
     th: {
       backgroundColor: theme.cardAlt,
       borderColor: theme.border,
       color: theme.text,
-      fontSize: 12,
-      fontWeight: '900',
+      ...Typography.caption,
+      ...semiboldFont,
       padding: 6,
     },
   });

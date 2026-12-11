@@ -1,127 +1,103 @@
 import { axiosClient } from './axiosClient';
 
-export type AIHealthStatus = 'Healthy' | 'Warning' | 'Risk' | 'Critical' | string;
+export type AIHealthStatus = 'Healthy' | 'Warning' | 'Risk' | 'InsufficientData';
 
+export type AIHealth = {
+  status: AIHealthStatus;
+  cashflowStatus: AIHealthStatus;
+  reserveStatus: AIHealthStatus;
+  reserveMonths: number | null;
+  reasons: string[];
+};
+
+export type AIAnalysisFeatures = {
+  total_income: number;
+  total_expense: number;
+  net_cashflow: number;
+  transaction_count: number;
+  current_balance: number | null;
+  average_monthly_expense: number | null;
+  history_months: number;
+};
+
+// Thống kê công khai tách khỏi kết quả Health và metadata của Forecast.
 export type AIAnalysis = {
-  user_id: number;
-  health_label: number;
-  health_status: AIHealthStatus;
-  health_breakdown: {
-    cashflowStatus: AIHealthStatus;
-    budgetStatus: AIHealthStatus;
-    reasons: string[];
-  };
-  features: {
-    total_income: number;
-    total_expense: number;
-    savings: number;
-    net_cashflow: number;
-    savings_rate: number;
-    transaction_count: number;
-    expense_count: number;
-    avg_expense: number;
-    max_expense: number;
-    expense_std: number;
-    std_expense: number;
-    budget_count: number;
-    avg_budget_usage: number;
-    max_budget_usage: number;
-    top_categories: AITopCategory[];
-  };
-  anomalies: AIAnomaly[];
+  features: AIAnalysisFeatures;
+  health: AIHealth;
   anomalySummary: AIAnomalySummary;
   forecast: AIForecast;
-  forecastEvaluation: AIForecastEvaluation;
   recommendations: AIRecommendation[];
+  user_id: number;
   metadata: AIAnalysisMetadata;
 };
 
-export type AITopCategory = {
-  name: string;
-  amount: number;
+export type AnomalyPolicy = {
+  categoryMinCount: number;
+  referenceLookbackDays: number;
+  featureColumns: string[];
 };
 
-export type AIAnomaly = {
-  transactionId: number | null;
-  isAnomaly: boolean;
-  anomalyScore: number;
-  date: string;
-  categoryId: number | null;
-  category: string;
-  amount: number;
-  reasonCodes: string[];
+export type AnomalyAssessment = {
+  transactionId: number | null; date: string; categoryId: number | null; category: string;
+  amount: number; reasonCodes: string[];
+  // Hai trạng thái còn lại chỉ để đọc kết quả/log phiên bản cũ.
+  status: 'normal' | 'anomaly' | 'insufficient_history';
+  anomalyScore: number | null;
+  categorySampleCount: number; categoryMedian: number | null;
 };
 
+export type AIAnomaly = AnomalyAssessment & { status: 'anomaly' };
 export type AIAnomalySummary = {
-  status: string;
-  scoredTransactionCount: number;
-  anomalyCount: number;
-  returnedCount: number;
-  confidence: string;
-  requestedPeriodDays: number;
-  minRequiredExpenseCount: number;
-  availableExpenseCount: number;
-  contamination: number;
-  monthlyIncomeAvailable: boolean;
-  notes: string[];
+  status: 'ok' | 'partial' | 'insufficient_data';
+  assessedTransactionCount: number; anomalyCount: number; insufficientCount: number;
+  assessments: AnomalyAssessment[];
 };
 
 export type AIForecast = {
   status: string;
-  method: string;
-  model: string | null;
-  modelVersion: string | null;
-  asOf: string;
-  forecastStartDate: string | null;
-  forecastEndDate: string | null;
+  forecastStartDate: string;
+  forecastEndDate: string;
   dailyForecasts: AIDailyForecast[];
-  actualMonthToDateExpense: number;
-  predictedRemainingExpense: number;
-  predictedMonthEndExpense: number;
-  lookbackDays: number;
-  dataQuality: AIDataQuality;
+  predictedTotalExpense: number;
 };
-
-export type AIDailyForecast = {
-  date: string;
-  predictedExpense: number;
-  model: string;
-};
-
-export type AIForecastEvaluation = {
-  available: boolean;
-  reason: string;
-  metricsSource: string;
-  dataQuality: AIDataQuality;
-};
-
-export type AIDataQuality = {
-  asOf: string;
-  status: string;
+export type AIDailyForecast = { date: string; predictedExpense: number };
+export type AIForecastDataQuality = {
+  requiredHistoryDays?: number;
+  usedHistoryDays?: number;
+  availableHistoryDays: number;
   missingDaysFilledWithZero: number;
   notes: string[];
 };
+export type AIForecastMetadata = {
+  lagDays: number;
+  model: string;
+  modelVersion: string | null;
+  lookbackDays: number;
+  forecastHorizonDays: number;
+  dataQuality: AIForecastDataQuality;
+};
+// API Forecast độc lập có thể trả thêm chỉ số kỹ thuật; Analyze chỉ dùng bản gọn.
+export type AIDataQuality = AIForecastDataQuality & { [key: string]: unknown };
 
 export type AIRecommendation = {
+  code: string;
   category: string;
-  priority: 'HIGH' | 'MEDIUM' | 'LOW' | string;
+  priority: 'HIGH' | 'MEDIUM' | 'LOW' | 'INFO' | (string & {});
   title: string;
   message: string;
   action: string;
-  code: string;
-  priorityScore: number;
+  budgetId: number | null;
+  actionTarget: 'transactions' | 'budgets' | null;
 };
 
 export type AIAnalysisMetadata = {
-  environment: string;
+  asOf: string;
+  periodStart: string;
   periodDays: number;
-  healthModel?: string;
-  healthModelVersion?: string | null;
-  analysisConfigVersion?: string;
-  forecastModel: string;
-  forecastModelVersion: string | null;
-  rankingModel: string;
-  note: string;
+  healthModel: string;
+  analysisConfigVersion: string;
+  recommendationMethod: string;
+  forecast: AIForecastMetadata;
 };
 
 export type AIChatPayload = {
@@ -138,148 +114,14 @@ export type AIChatResponse = {
   sources: AIChatSource[];
 };
 
-export type AIForecastTrainPayload = {
-  asOf: string;
-  historyMonths?: number | null;
-  userIds?: number[];
-};
-
-export type ForecastTrainingMetrics = {
-  dailyMAE: number;
-  dailyRMSE: number;
-  dailyWAPE: number | null;
-  sevenDayTotalWAPE: number | null;
-};
-
-export type ForecastTrainingSplitPart = {
-  rowCount: number;
-  userCount: number;
-  firstOrigin: string;
-  lastOrigin: string;
-};
-
-export type ForecastTrainingResponse = {
-  runId?: string;
-  candidateModelVersion?: string;
-  activeModelVersion?: string | null;
-  archived?: boolean;
-  activated?: boolean;
-  catalogSynced?: boolean;
-  catalogWarning?: string | null;
-  selection?: { activate: boolean; reason: string; previousModelVersion?: string | null;
-    candidate?: ForecastTrainingMetrics; previous?: ForecastTrainingMetrics | null };
-  status: string;
-  saved: boolean;
-  modelVersion: string | null;
-  dataset: {
-    inputUserCount: number;
-    usableUserCount: number;
-    skippedUserCount: number;
-    skippedIncomeWindowCount: number;
-    forecastWindowCount: number;
-    rowCount: number;
-    originStrideDays: number;
-    asOf: string;
-    currency: string;
-    historicalMode: string;
-    limitation: string;
-  };
-  split: {
-    train: ForecastTrainingSplitPart;
-    validation: ForecastTrainingSplitPart;
-    test: ForecastTrainingSplitPart;
-    method: string;
-    purgeHorizonDays: number;
-    discardedRows: number;
-  };
-  evaluation: {
-    validation: { sampleCount: number; models: Record<string, ForecastTrainingMetrics> };
-    test: { sampleCount: number; models: Record<string, ForecastTrainingMetrics> };
-    saveCheck: { metric: string; baseline: string; passed: boolean; reason: string };
-  };
-};
-
-export type ForecastVersion = {
-  runId: string;
-  modelVersion: string;
-  status: 'running' | 'succeeded' | 'failed' | 'imported';
-  source?: string;
-  isActive: boolean;
-  hasModel: boolean;
-  startedAt: string;
-  finishedAt?: string;
-  syncedAt?: string;
-  parameters?: Record<string, number>;
-  calibration?: number;
-  dataset?: ForecastTrainingResponse['dataset'] | null;
-  split?: ForecastTrainingResponse['split'] | null;
-  evaluation?: ForecastTrainingResponse['evaluation'] | null;
-  selection?: ForecastTrainingResponse['selection'];
-  trainLogMSE?: { initial: number; final: number; byIteration?: number[] };
-  error?: { type: string; message: string };
-};
-
-export type ForecastVersionPage = {
-  activeModelVersion: string | null;
-  total: number;
-  limit: number;
-  offset: number;
-  items: ForecastVersion[];
-};
-
-export type ForecastModelArtifact = {
-  formatVersion: number;
-  model: string;
-  nFeatures: number;
-  baseValue: number;
-  params: Record<string, number>;
-  trees: unknown[];
-  metadata: { modelVersion: string; featureNames: string[]; calibration?: number };
-};
-
-export type ForecastVersionAction = { status: string; activeModelVersion: string | null;
-  catalogSynced: boolean; catalogWarning?: string | null };
-
-export type AnalysisSettings = {
-  health: { savingsRisk: number; savingsWarning: number; budgetWarning: number; budgetRisk: number };
-  anomaly: { contamination: number; minExpenseCount: number };
-};
-export type AnalysisConfigVersion = {
-  version: string; createdAt: string | null; actor: string; reason: string;
-  restoredFrom: string | null; settings: AnalysisSettings;
-};
-export type AnalysisPreviewInput = {
-  settings: AnalysisSettings; income: number; expense: number; budgetLimit: number;
-  budgetSpent: number; unusualExpense: number;
-};
-export type AnalysisPreview = {
-  preview: true; currency: 'VND'; sampleExpenseCount: number;
-  health: { label: number; status: string; savingsRate: number; budgetUsage: number;
-    breakdown: { cashflowStatus: string; budgetStatus: string; reasons: string[] } };
-  anomaly: { summary: { status: string; availableExpenseCount: number; minRequiredExpenseCount: number;
-    anomalyCount: number; contamination: number }; transactions: { transactionId: number; date: string;
-      category: string; amount: number; anomalyScore: number; reasonCodes: string[] }[] };
-};
+export type ForecastLookbackDays = 14 | 30 | 90;
+export type ForecastDays = 7 | 14 | 30;
+export type ForecastOptions = { lookbackDays?: ForecastLookbackDays; forecastDays?: ForecastDays };
 
 export const aiApi = {
-  analysisConfigHistory: () => axiosClient.get<{ activeVersion: string; items: AnalysisConfigVersion[] }>('/v1/admin/analysis-config/history'),
-  saveAnalysisConfig: (payload: { baseVersion: string; settings: AnalysisSettings; reason: string }) =>
-    axiosClient.post<AnalysisConfigVersion>('/v1/admin/analysis-config', payload),
-  restoreAnalysisConfig: (version: string, payload: { baseVersion: string; reason: string }) =>
-    axiosClient.post<AnalysisConfigVersion>(`/v1/admin/analysis-config/${encodeURIComponent(version)}/restore`, payload),
-  previewAnalysisConfig: (payload: AnalysisPreviewInput) => axiosClient.post<AnalysisPreview>('/v1/admin/analysis-config/preview', payload),
-  analysis: () => axiosClient.post<AIAnalysis>('/v1/FinancialAdvisor/analyze'),
+  analysis: (options: ForecastOptions = {}) => axiosClient.post<AIAnalysis>(
+    `/v1/FinancialAdvisor/analyze?${new URLSearchParams({
+      lookbackDays: String(options.lookbackDays ?? 14), forecastDays: String(options.forecastDays ?? 7),
+    })}`, undefined, { timeout: 130000 }),
   chat: (payload: AIChatPayload) => axiosClient.post<AIChatResponse>('/v1/AI/chat', payload),
-  trainForecast: (payload: AIForecastTrainPayload) =>
-    axiosClient.post<ForecastTrainingResponse>('/v1/admin/forecast/train', payload),
-  forecastVersions: (limit = 10, offset = 0) =>
-    axiosClient.get<ForecastVersionPage>(`/v1/admin/forecast/versions?limit=${limit}&offset=${offset}`),
-  forecastVersion: (runId: string) =>
-    axiosClient.get<ForecastVersion>(`/v1/admin/forecast/versions/${encodeURIComponent(runId)}`),
-  forecastModel: (runId: string) =>
-    axiosClient.get<ForecastModelArtifact>(`/v1/admin/forecast/versions/${encodeURIComponent(runId)}/model`),
-  activateForecastVersion: (runId: string) =>
-    axiosClient.post<ForecastVersionAction>(`/v1/admin/forecast/versions/${encodeURIComponent(runId)}/activate`),
-  deleteForecastVersion: (runId: string) =>
-    axiosClient.delete<ForecastVersionAction>(`/v1/admin/forecast/versions/${encodeURIComponent(runId)}`),
 };

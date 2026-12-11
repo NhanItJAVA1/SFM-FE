@@ -7,6 +7,7 @@ export type TransactionDraftItem = {
   quantity?: number | null;
   unitPrice?: number | null;
   amount?: number | null;
+  confidence?: number | null;
 };
 
 export type TransactionDraft = {
@@ -148,6 +149,7 @@ export type Transaction = {
   userId: number;
   accountId: number;
   categoryId: number | null;
+  transferId?: number | null;
   categoryName: string;
   type: TransactionType;
   amount: number;
@@ -176,6 +178,17 @@ export type CreateTransactionPayload = {
   transactionDate?: string | null;
   location?: string | null;
   isExcluded?: boolean;
+};
+
+export type UpdateTransactionPayload = {
+  accountId: number;
+  categoryId: number | null;
+  type: "Income" | "Expense";
+  amount: number;
+  description: string | null;
+  transactionDate: string;
+  location: string | null;
+  isExcluded: boolean;
 };
 
 function buildQuery(params: Record<string, number | string | null | undefined>) {
@@ -310,6 +323,10 @@ export const transactionsApi = {
       })}`,
     ),
   list: listTransactionPage,
+  get: (id: number) => axiosClient.get<Transaction>(`/v1/transactions/${id}`),
+  update: (id: number, payload: UpdateTransactionPayload) =>
+    axiosClient.put<void>(`/v1/transactions/${id}`, payload),
+  delete: (id: number) => axiosClient.delete<void>(`/v1/transactions/${id}`),
   exportTransactions: (params: ExportTransactionsParams = {}) =>
     axiosClient.getBinary(
       `/v1/transactions/export${buildQuery({

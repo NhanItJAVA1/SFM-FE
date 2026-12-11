@@ -1,8 +1,11 @@
+import { AppText as Text } from '@/components/app-text';
+import { CategoryIconBadge } from '@/components/category-icon';
 import { useCallback, useMemo, useState } from 'react';
-import { Animated, PanResponder, Pressable, Text, View } from 'react-native';
+import { Animated, PanResponder, Pressable, View } from 'react-native';
 
 import type { Category } from '@/api/categoriesApi';
 import type { AIRecommendation } from '@/api/aiApi';
+import { matchesRecommendationBudget } from '@/utils/recommendationPresentation';
 
 import { useBudgetStyles } from './budgets.styles';
 import { describeCategory, formatMoney, isBudgetExpired } from './helpers';
@@ -42,7 +45,7 @@ export function BudgetCategoryItem({
   const isWarning = usedPercentage >= 80;
   const isCritical = usedPercentage >= 100;
   const budgetRecommendation = aiRecommendations.find(
-    (recommendation) => recommendation.category.trim() === String(budget.categoryId),
+    (recommendation) => matchesRecommendationBudget(recommendation, budget),
   );
   const warningText = budgetRecommendation?.message ?? (isWarning ? `Đã sử dụng ${usedPercentage.toFixed(0)}% ngân sách.` : null);
   const isExpired = isBudgetExpired(budget);
@@ -94,9 +97,7 @@ export function BudgetCategoryItem({
           style={[styles.categoryBudgetCard, isSelected && styles.categoryBudgetCardSelected]}
           onPress={onPress}
         >
-          <View style={styles.budgetIcon}>
-            <Text style={styles.budgetIconText}>{categoryName.charAt(0).toUpperCase() || '?'}</Text>
-          </View>
+          <CategoryIconBadge icon={budget.categoryId === null ? 'all' : category?.icon} name={categoryName} type={category?.type} size={40} />
           <View style={styles.budgetInfo}>
             <View style={styles.budgetTopRow}>
               <Text style={styles.budgetName}>{budget.name}</Text>

@@ -1,5 +1,7 @@
+import { AppText as Text, useInterFont } from "@/components/app-text";
+import { Typography } from "@/theme/typography";
 import { router, useFocusEffect } from "expo-router";
-import { Sparkles } from "lucide-react-native";
+import { ChevronRight, Sparkles } from "lucide-react-native";
 import { Fragment, useCallback, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -9,7 +11,6 @@ import {
   RefreshControl,
   ScrollView,
   StyleSheet,
-  Text,
   View,
 } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
@@ -19,30 +20,30 @@ import type { AIAnalysis } from "@/api/aiApi";
 import { categoriesApi, Category } from "@/api/categoriesApi";
 import { FinancialAccount, financialAccountApi } from "@/api/financialAccountApi";
 import { CategorySpendingResponse, Transaction, transactionsApi, TransactionType } from "@/api/transactionsApi";
+import { AIRecommendations } from "@/components/ai-recommendations";
+import { CategoryIconBadge } from "@/components/category-icon";
 import { ScreenGradientBackground } from "@/components/screen-gradient-background";
 import { FocusedScreenTransition } from "@/components/screen-transition";
+import { TransactionDayHeader } from "@/components/transaction-day-header";
+import { WalletMiniRow } from "@/components/wallet-card";
 import { useAIAnalysis } from "@/hooks/use-ai-analysis";
 import { useAppTheme } from "@/hooks/use-app-theme";
 import { useThemeMode } from "@/hooks/use-theme-mode";
 import { getAuthUser } from "@/stores/authSession";
+import { requestSpendingStatsFromHome } from "@/stores/spendingStatsNavigation";
 import type { AppTheme } from "@/theme/appTheme";
 import { getAccountCurrentBalance } from "@/utils/accountBalance";
-
-const accountTypeMeta: Record<FinancialAccount["type"], { color: string; icon: string; label: string }> = {
-  Bank: { color: "#2778d7", icon: "▤", label: "Bank" },
-  Cash: { color: "#22a66f", icon: "●", label: "Cash" },
-  Savings: { color: "#d9962b", icon: "◎", label: "Saving" },
-};
+import { formatTransactionTime, getTransactionDayKey, isTransferTransaction } from "@/utils/transactionPresentation";
 
 const overviewBackground = require("../../assets/expo.icon/Assets/Serene Blue Abstract Gradient Wallpaper.png");
 const darkOverviewBackground = require("../../assets/expo.icon/Assets/Monochrome Orbital Bubble Waves.png");
 
 const forecastChart = {
-  bottom: 204,
-  height: 186,
+  bottom: 156,
+  height: 138,
   left: 10,
   right: 312,
-  svgHeight: 234,
+  svgHeight: 186,
   top: 18,
   width: 350,
 };
@@ -71,10 +72,6 @@ function formatAxisMoney(amount: number) {
   }
 
   return formatPlainMoney(amount);
-}
-
-function formatDate(value: string) {
-  return new Intl.DateTimeFormat("vi-VN", { day: "2-digit", month: "short" }).format(new Date(value));
 }
 
 function getMonthRange(date = new Date()) {
@@ -132,18 +129,8 @@ function getDaysInMonthFromDate(value?: string | null, fallback = 31) {
   return new Date(year, month, 0).getDate();
 }
 
-function isInRange(dateValue: string, start: Date, end: Date) {
-  const date = new Date(dateValue);
-
-  return date >= start && date < end;
-}
-
 function isIncome(type: TransactionType) {
   return type === "Income" || type === "TransferIn";
-}
-
-function getSignedAmount(transaction: Transaction) {
-  return isIncome(transaction.type) ? transaction.amount : -transaction.amount;
 }
 
 function getCategoryFallback(type: TransactionType) {
@@ -200,82 +187,6 @@ function getNiceChartMax(value: number) {
   return Math.ceil(safeValue / step) * step;
 }
 
-function readNumber(data: unknown, ...keys: string[]) {
-  if (!data || typeof data !== "object") {
-    return undefined;
-  }
-
-  const record = data as Record<string, unknown>;
-
-  for (const key of keys) {
-    const value = record[key];
-
-    if (typeof value === "number") {
-      return value;
-    }
-
-    if (typeof value === "string") {
-      const parsed = Number(value);
-
-      if (Number.isFinite(parsed)) {
-        return parsed;
-      }
-    }
-  }
-
-  return undefined;
-}
-
-function readString(data: unknown, ...keys: string[]) {
-  if (!data || typeof data !== "object") {
-    return undefined;
-  }
-
-  const record = data as Record<string, unknown>;
-
-  for (const key of keys) {
-    const value = record[key];
-
-    if (typeof value === "string") {
-      return value;
-    }
-  }
-
-  return undefined;
-}
-
-function readArray<T = unknown>(data: unknown, ...keys: string[]) {
-  if (!data || typeof data !== "object") {
-    return [] as T[];
-  }
-
-  const record = data as Record<string, unknown>;
-
-  for (const key of keys) {
-    const value = record[key];
-
-    if (Array.isArray(value)) {
-      return value as T[];
-    }
-  }
-
-  return [] as T[];
-}
-
-function getPriorityRecommendation(analysis: AIAnalysis) {
-  const dashboardRecommendations = (analysis.recommendations ?? []).filter(
-    (recommendation) => !/^\d+$/.test(recommendation.category.trim()),
-  );
-
-  return [...dashboardRecommendations].sort((left, right) => {
-    const priorities = { HIGH: 0, MEDIUM: 1, LOW: 2 };
-    return (
-      (priorities[left.priority as keyof typeof priorities] ?? 3) -
-      (priorities[right.priority as keyof typeof priorities] ?? 3)
-    );
-  })[0];
-}
-
 export default function HomeScreen() {
   const theme = useAppTheme();
   const isDark = useThemeMode() === "dark";
@@ -313,11 +224,12 @@ export default function HomeScreen() {
         const now = new Date();
         const firstDayOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
         const lastDayOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+        const previousMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
 
         const transactionRequest = transactionsApi
           .dateRange({
             fromDate: formatApiDate(firstDayOfMonth),
-            toDate: formatApiDate(lastDayOfMonth),
+            toDate: `${formatApiDate(lastDayOfMonth)}T23:59:59.999`,
           })
           .catch((error) => {
             console.warn("Không tải được giao dịch theo khoảng ngày", error);
@@ -329,7 +241,12 @@ export default function HomeScreen() {
           financialAccountApi.list(),
           transactionRequest,
           categoriesApi.list(),
-          transactionsApi.categorySpending(),
+          transactionsApi.categorySpending({
+            month: now.getMonth() + 1,
+            year: now.getFullYear(),
+            compareMonth: previousMonth.getMonth() + 1,
+            compareYear: previousMonth.getFullYear(),
+          }),
         ]);
 
         setAccounts(Array.isArray(accountResponse.data) ? accountResponse.data : []);
@@ -368,7 +285,7 @@ export default function HomeScreen() {
     () => new Map((categories ?? []).map((category) => [category.id, category])),
     [categories],
   );
-  const { end: monthEnd, start: monthStart } = useMemo(() => getMonthRange(), []);
+  const { end: monthEnd } = useMemo(() => getMonthRange(), []);
 
   const activeAccounts = useMemo(() => (accounts ?? []).filter((account) => account.isActive), [accounts]);
   const totalBalance = useMemo(
@@ -378,12 +295,11 @@ export default function HomeScreen() {
 
   const monthTransactions = useMemo(
     () =>
-      (transactions ?? [])
-        .filter(
-          (transaction) => !transaction.isExcluded && isInRange(transaction.transactionDate, monthStart, monthEnd),
-        )
-        .sort((left, right) => new Date(right.transactionDate).getTime() - new Date(left.transactionDate).getTime()),
-    [monthEnd, monthStart, transactions],
+      [...(transactions ?? [])].sort(
+        (left, right) =>
+          new Date(right.transactionDate).getTime() - new Date(left.transactionDate).getTime() || right.id - left.id,
+      ),
+    [transactions],
   );
 
   const monthlyIncome = useMemo(
@@ -401,7 +317,14 @@ export default function HomeScreen() {
     [monthTransactions],
   );
   const monthlyExpense = spendingStats?.totalAmount ?? fallbackExpense;
-  const recentTransactions = monthTransactions.slice(0, 5);
+  const recentTransactions = useMemo(
+    () =>
+      [...(transactions ?? [])].sort(
+        (left, right) =>
+          new Date(right.transactionDate).getTime() - new Date(left.transactionDate).getTime() || right.id - left.id,
+      ),
+    [transactions],
+  );
   const topCategories = useMemo(
     () =>
       (spendingStats?.categories ?? [])
@@ -495,17 +418,26 @@ export default function HomeScreen() {
             {isAccountsVisible && (
               <View style={styles.heroAccountsList}>
                 <View style={styles.heroAccountsHeader}>
-                  <Text style={styles.heroAccountsTitle}>Danh sách tài khoản</Text>
-                  <Pressable onPress={() => router.push("/account")} hitSlop={8}>
-                    <Text style={styles.heroAccountsAction}>Quản lý ví ➔</Text>
+                  <View style={styles.heroAccountsHeading}>
+                    <Text style={styles.heroAccountsTitle}>Danh sách ví</Text>
+                    <Text style={styles.heroAccountsCount}>{activeAccounts.length} ví</Text>
+                  </View>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Quản lý ví"
+                    onPress={() => router.push("/account")}
+                    style={({ pressed }) => [styles.heroAccountsManage, pressed && { opacity: 0.7 }]}
+                  >
+                    <Text style={styles.heroAccountsAction}>Quản lý ví</Text>
+                    <ChevronRight size={15} color={theme.primary} />
                   </Pressable>
                 </View>
                 <View style={styles.heroAccountsGrid}>
                   {activeAccounts.length === 0 ? (
-                    <EmptyState title="Chưa có ví" description="Tạo ví đầu tiên để bắt đầu theo dõi số dư." />
+                    <Text style={styles.heroAccountsEmpty}>Chưa có ví đang hoạt động.</Text>
                   ) : (
-                    activeAccounts.map((account) => (
-                      <HeroAccountRow key={account.id} account={account} currency={currency} />
+                    activeAccounts.map((account, index) => (
+                      <WalletMiniRow key={account.id} account={account} showDivider={index > 0} />
                     ))
                   )}
                 </View>
@@ -553,7 +485,11 @@ export default function HomeScreen() {
                 <SectionHeading
                   title="Chi tiêu nhiều nhất"
                   action="Chi tiết"
-                  onAction={() => router.push("/(tabs)/user")}
+                  onAction={() => {
+                    const period = spendingStats?.currentPeriod;
+                    requestSpendingStatsFromHome(period ? { month: period.month, year: period.year } : undefined);
+                    router.navigate("/(tabs)/user");
+                  }}
                 />
                 <View style={styles.categoryCard}>
                   {topCategories.length === 0 ? (
@@ -582,14 +518,22 @@ export default function HomeScreen() {
                   {recentTransactions.length === 0 ? (
                     <EmptyState title="Chưa có giao dịch" description="Giao dịch mới nhất trong tháng sẽ hiện ở đây." />
                   ) : (
-                    recentTransactions.map((transaction) => (
-                      <TransactionRow
-                        key={transaction.id}
-                        account={accountMap.get(transaction.accountId)}
-                        category={transaction.categoryId ? categoryMap.get(transaction.categoryId) : undefined}
-                        currency={currency}
-                        transaction={transaction}
-                      />
+                    recentTransactions.map((transaction, index) => (
+                      <Fragment key={transaction.id}>
+                        {index === 0 ||
+                        getTransactionDayKey(transaction.transactionDate) !==
+                          getTransactionDayKey(recentTransactions[index - 1].transactionDate) ? (
+                          <TransactionDayHeader date={transaction.transactionDate} />
+                        ) : null}
+                        <TransactionRow
+                          account={accountMap.get(transaction.accountId)}
+                          category={
+                            transaction.categoryId === null ? undefined : categoryMap.get(transaction.categoryId)
+                          }
+                          currency={currency}
+                          transaction={transaction}
+                        />
+                      </Fragment>
                     ))
                   )}
                 </View>
@@ -638,6 +582,8 @@ function AIWidget({
   styles: ReturnType<typeof createStyles>;
   theme: AppTheme;
 }) {
+  const [showMetrics, setShowMetrics] = useState(false);
+
   if (isLoading) {
     return (
       <View style={styles.aiCard}>
@@ -652,10 +598,16 @@ function AIWidget({
     return null;
   }
 
-  const recommendation = getPriorityRecommendation(analysis);
-  const normalizedHealthStatus = analysis.health_status.toLowerCase();
+  const normalizedHealthStatus = analysis.health.status.toLowerCase();
   const isCritical = normalizedHealthStatus === "critical" || normalizedHealthStatus === "risk";
   const isHealthy = normalizedHealthStatus === "healthy";
+  const incomeExceedsExpense = analysis.features.total_income > analysis.features.total_expense;
+  const expenseExceedsIncome = analysis.features.total_expense > analysis.features.total_income;
+  const incomeExpenseSummary = incomeExceedsExpense
+    ? "Thu cao hơn"
+    : expenseExceedsIncome
+      ? "Chi cao hơn"
+      : "Thu và chi bằng nhau";
 
   return (
     <View style={styles.aiCard}>
@@ -676,30 +628,58 @@ function AIWidget({
             )}
             <Text style={styles.aiAnalyzeText}>Phân tích</Text>
           </Pressable>
-          <View
+          <Pressable
+            accessibilityLabel={showMetrics ? "Ẩn chỉ số phân tích" : "Xem chỉ số phân tích"}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: showMetrics }}
+            onPress={() => setShowMetrics((visible) => !visible)}
             style={[
               styles.aiBadge,
-              isHealthy ? styles.aiBadgeHealthy : isCritical ? styles.aiBadgeCritical : styles.aiBadgeWarning,
+              isHealthy
+                ? styles.aiBadgeHealthy
+                : isCritical
+                  ? styles.aiBadgeCritical
+                  : normalizedHealthStatus === "insufficientdata"
+                    ? styles.aiBadgeUnknown
+                    : styles.aiBadgeWarning,
             ]}
           >
-            <Text style={styles.aiBadgeText}>{analysis.health_status}</Text>
-          </View>
-        </View>
-      </View>
-      <View style={styles.aiStatsRow}>
-        <View>
-          <Text style={styles.aiLabel}>Tỷ lệ tiết kiệm</Text>
-          <Text style={styles.aiRate}>{Math.round(analysis.features.savings_rate * 100)}%</Text>
-        </View>
-        {recommendation ? (
-          <View style={styles.aiRecommendation}>
-            <Text style={styles.aiRecommendationTitle}>{recommendation.title}</Text>
-            <Text numberOfLines={2} style={styles.aiRecommendationText}>
-              {recommendation.message}
+            <Text style={styles.aiBadgeText}>
+              {{ Healthy: "Tốt", Warning: "Xem xét", Risk: "Cảnh báo", InsufficientData: "Chưa đủ dữ liệu" }[
+                analysis.health.status
+              ] ?? "Chưa đủ dữ liệu"}
             </Text>
-          </View>
-        ) : null}
+          </Pressable>
+        </View>
       </View>
+      {analysis.recommendations.length > 0 ? (
+        <View style={styles.aiRecommendationsSection}>
+          <AIRecommendations
+            key={JSON.stringify(analysis.recommendations)}
+            recommendations={analysis.recommendations}
+          />
+        </View>
+      ) : null}
+      {showMetrics ? <View style={styles.aiMetricsRow}>
+        <View style={styles.aiMetricColumn}>
+          <Text style={styles.aiMetricHeading}>THU SO VỚI CHI</Text>
+          <Text adjustsFontSizeToFit minimumFontScale={0.8} numberOfLines={1} style={[styles.aiCompareValue, { color: expenseExceedsIncome ? theme.warning : theme.primary }]}>
+            {incomeExpenseSummary}
+          </Text>
+        </View>
+        <View style={styles.aiMetricDivider} />
+        <View style={[styles.aiMetricColumn, styles.aiReserveColumn]}>
+          <Text style={styles.aiMetricHeading}>DỰ PHÒNG</Text>
+          <View style={styles.aiReserveValueRow}>
+            <Text adjustsFontSizeToFit minimumFontScale={0.7} numberOfLines={1} style={styles.aiRate}>
+              {analysis.health.reserveMonths == null
+                ? "—"
+                : new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 1 }).format(analysis.health.reserveMonths)}
+            </Text>
+            <Text style={styles.aiReserveUnit}>tháng</Text>
+          </View>
+        </View>
+      </View> : null}
     </View>
   );
 }
@@ -755,22 +735,21 @@ function SpendingForecastChart({
   styles: ReturnType<typeof createStyles>;
   theme: AppTheme;
 }) {
+  const chartFont = useInterFont("500");
   const forecast = analysis?.forecast;
-  const forecastAsOf = readString(forecast, "asOf", "AsOf");
-  const forecastEndDate = readString(forecast, "forecastEndDate", "ForecastEndDate");
-  const forecastModel = readString(forecast, "model", "Model");
-  const forecastStatus = readString(forecast, "status", "Status");
-  const actualMonthToDateExpense = readNumber(forecast, "actualMonthToDateExpense", "ActualMonthToDateExpense");
-  const dailyForecasts = readArray(forecast, "dailyForecasts", "DailyForecasts");
-  const daysInMonth = getDaysInMonthFromDate(forecastAsOf ?? forecastEndDate, dailySpending.length || 31);
   const now = new Date();
-  const currentMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
-  const isCurrentMonthForecast = (forecastAsOf ?? forecastEndDate)?.slice(0, 7) === currentMonthKey;
-  const chartBaseDate = forecastAsOf ? new Date(`${forecastAsOf.slice(0, 10)}T00:00:00`) : now;
+  // Giao dịch phía trên được tải theo tháng hiện tại; không ghép dự báo tháng cũ vào đó.
+  const forecastAsOf = analysis?.metadata.asOf;
+  const forecastInCurrentMonth = forecastAsOf?.slice(0, 7) === formatApiDate(now).slice(0, 7);
+  const forecastMetadata = analysis?.metadata.forecast;
+  const forecastStatus = forecast?.status;
+  const dailyForecasts = forecastInCurrentMonth ? (forecast?.dailyForecasts ?? []) : [];
+  const daysInMonth = getDaysInMonthFromDate(formatApiDate(now), dailySpending.length || 31);
+  const chartBaseDate = now;
   const chartBaseYear = chartBaseDate.getFullYear();
   const chartBaseMonth = chartBaseDate.getMonth();
   const asOfDay = Math.min(
-    Math.max(isCurrentMonthForecast ? now.getDate() : getDayOfMonth(forecastAsOf), 1),
+    Math.max(getDayOfMonth(forecastInCurrentMonth ? forecastAsOf?.slice(0, 10) : formatApiDate(now)), 1),
     daysInMonth,
   );
   const actualPoints = dailySpending
@@ -780,22 +759,16 @@ function SpendingForecastChart({
 
       return [...points, { day: index + 1, value: runningTotal }];
     }, []);
-  const actualTotal = actualMonthToDateExpense ?? actualPoints[actualPoints.length - 1]?.value ?? 0;
-  if (actualPoints.length > 0 && actualMonthToDateExpense !== undefined) {
-    actualPoints[actualPoints.length - 1] = {
-      ...actualPoints[actualPoints.length - 1],
-      value: actualMonthToDateExpense,
-    };
-  }
+  const actualTotal = actualPoints[actualPoints.length - 1]?.value ?? 0;
   let forecastRunningTotal = actualTotal;
   const forecastPoints = [{ day: asOfDay, value: actualTotal }];
 
   for (const item of dailyForecasts) {
-    const date = readString(item, "date", "Date");
-    const predictedExpense = readNumber(item, "predictedExpense", "PredictedExpense") ?? 0;
+    const date = item.date;
+    const predictedExpense = item.predictedExpense;
     const day = date ? getDayOffsetFromMonthStart(date, chartBaseYear, chartBaseMonth) : undefined;
 
-    if (day === undefined || day <= asOfDay || day > daysInMonth) {
+    if (day === undefined || day <= asOfDay) {
       continue;
     }
 
@@ -804,18 +777,19 @@ function SpendingForecastChart({
   }
 
   forecastPoints.sort((left, right) => left.day - right.day);
+  const chartRangeDays = Math.max(daysInMonth, ...forecastPoints.map((point) => point.day));
   const hasActualData = actualPoints.some((point) => point.value > 0);
   const hasForecastData = forecastPoints.length > 1;
   const maxValue = getNiceChartMax(
     Math.max(1, ...actualPoints.map((point) => point.value), ...forecastPoints.map((point) => point.value)) * 1.08,
   );
-  const actualPath = buildLinePath(actualPoints, daysInMonth, maxValue);
-  const forecastPath = buildLinePath(forecastPoints, daysInMonth, maxValue);
+  const actualPath = buildLinePath(actualPoints, chartRangeDays, maxValue);
+  const forecastPath = buildLinePath(forecastPoints, chartRangeDays, maxValue);
   const forecastEnd = forecastPoints[forecastPoints.length - 1];
   const asOfX =
-    daysInMonth <= 1
+    chartRangeDays <= 1
       ? forecastChart.left
-      : forecastChart.left + ((asOfDay - 1) / (daysInMonth - 1)) * (forecastChart.right - forecastChart.left);
+      : forecastChart.left + ((asOfDay - 1) / (chartRangeDays - 1)) * (forecastChart.right - forecastChart.left);
   const actualEndY =
     forecastChart.bottom - (Math.max(actualTotal, 0) / maxValue) * (forecastChart.bottom - forecastChart.top);
   const actualLabelText = formatAxisMoney(actualTotal);
@@ -825,21 +799,29 @@ function SpendingForecastChart({
   const actualCalloutEndX = Math.min(actualLabelX + 8, asOfX - 8);
   const actualLabelAnchor = "end";
   const endX =
-    daysInMonth <= 1
+    chartRangeDays <= 1
       ? forecastChart.left
-      : forecastChart.left + ((forecastEnd.day - 1) / (daysInMonth - 1)) * (forecastChart.right - forecastChart.left);
+      : forecastChart.left +
+        ((forecastEnd.day - 1) / (chartRangeDays - 1)) * (forecastChart.right - forecastChart.left);
   const endY =
     forecastChart.bottom - (Math.max(forecastEnd.value, 0) / maxValue) * (forecastChart.bottom - forecastChart.top);
   const forecastEndLabelX = Math.min(Math.max(endX, forecastChart.left + 42), forecastChart.right - 4);
   const forecastEndLabelAnchor = endX > forecastChart.right - 42 ? "end" : "middle";
-  const forecastLabel = "AI dự đoán";
+  const forecastLabel =
+    forecastMetadata?.model === "ScratchGradientBoosting" ? "Dự báo chi tiêu" : "Ước lượng theo lịch sử";
   const gridRatios = [0.2, 0.4, 0.6, 0.8];
-  const xAxisDays = Array.from(new Set([1, 7, 14, 21, 28, daysInMonth])).filter((day) => day <= daysInMonth);
+  const xAxisDays = Array.from(
+    new Set([1, ...Array.from({ length: 4 }, (_, i) => Math.round(((i + 1) * chartRangeDays) / 5)), chartRangeDays]),
+  );
 
   if (!hasActualData && !hasForecastData) {
     return (
       <View style={styles.chartEmptyState}>
-        <Text style={styles.chartEmptyText}>Chưa có dữ liệu chi tiêu hoặc dự đoán AI</Text>
+        <Text style={styles.chartEmptyText}>
+          {forecastAsOf && !forecastInCurrentMonth
+            ? "Dự báo thuộc tháng trước. Bấm Phân tích để cập nhật."
+            : "Chưa có dữ liệu chi tiêu hoặc dự đoán AI"}
+        </Text>
       </View>
     );
   }
@@ -847,30 +829,51 @@ function SpendingForecastChart({
   return (
     <View style={styles.forecastChartBlock}>
       <View style={styles.forecastSummaryRow}>
-        <View>
-          <Text style={styles.reportLabel}>
-            Đã chi đến hiện tại:{" "}
-            <Text style={styles.negativeText}>
-              {asOfDay}/{daysInMonth}
+        <View style={styles.forecastSummaryItem}>
+          <View style={styles.forecastSummaryHeading}>
+            <View style={[styles.forecastSummaryDot, { backgroundColor: theme.dangerText }]} />
+            <Text numberOfLines={1} style={styles.forecastSummaryLabel}>
+              Đã chi
+              <Text style={styles.forecastSummaryCaption}>
+                {" "}
+                · {String(asOfDay).padStart(2, "0")}/{String(chartBaseMonth + 1).padStart(2, "0")}
+              </Text>
             </Text>
-          </Text>
-          <Text style={[styles.forecastSummaryValue, styles.negativeText]}>{formatPlainMoney(actualTotal)}</Text>
+          </View>
+          <View style={styles.forecastSummaryAmountRow}>
+            <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={styles.forecastSummaryValue}>
+              {formatPlainMoney(actualTotal)}
+            </Text>
+            <Text style={styles.forecastSummaryUnit}>{currency === "VND" ? "đ" : currency}</Text>
+          </View>
         </View>
-        <View style={styles.forecastSummaryRight}>
-          <Text style={styles.reportLabel}>Tổng dự kiến sau {forecastPoints.length - 1} ngày</Text>
-          <Text style={styles.forecastSummaryValue}>{formatPlainMoney(forecastEnd.value)}</Text>
+        <View style={[styles.forecastSummaryItem, styles.forecastSummaryPrediction]}>
+          <View style={styles.forecastSummaryHeading}>
+            <View style={[styles.forecastSummaryDot, { backgroundColor: theme.primary }]} />
+            <Text numberOfLines={1} style={styles.forecastSummaryLabel}>
+              Dự kiến
+              <Text style={styles.forecastSummaryCaption}>
+                {hasForecastData ? ` ${forecastPoints.length - 1} ngày` : ""}
+              </Text>
+            </Text>
+          </View>
+          <View style={styles.forecastSummaryAmountRow}>
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.8}
+              style={[styles.forecastSummaryValue, { color: theme.primary }]}
+            >
+              {hasForecastData ? formatPlainMoney(forecast?.predictedTotalExpense ?? 0) : "—"}
+            </Text>
+            {hasForecastData ? (
+              <Text style={styles.forecastSummaryUnit}>{currency === "VND" ? "đ" : currency}</Text>
+            ) : null}
+          </View>
         </View>
-      </View>
-      <View style={styles.forecastDivider}>
-        <View style={[styles.forecastDividerSegment, styles.forecastDividerActual]} />
-        <View style={[styles.forecastDividerSegment, styles.forecastDividerPrediction]} />
       </View>
       <View style={styles.forecastChartCanvas}>
-        <Svg
-          height={forecastChart.svgHeight}
-          width="100%"
-          viewBox={`0 0 ${forecastChart.width} ${forecastChart.svgHeight}`}
-        >
+        <Svg height="100%" width="100%" viewBox={`0 0 ${forecastChart.width} ${forecastChart.svgHeight}`}>
           <Defs>
             <LinearGradient id="pastAreaFade" x1="1" x2="0" y1="0" y2="0">
               <Stop offset="0" stopColor={theme.textMuted} stopOpacity={0.16} />
@@ -902,7 +905,8 @@ function SpendingForecastChart({
                 <SvgText
                   fill={theme.textSubtle}
                   fontSize={9}
-                  fontWeight="700"
+                  fontFamily={chartFont.fontFamily}
+                  fontWeight={chartFont.fontWeight === "normal" ? "normal" : "500"}
                   textAnchor="end"
                   x={forecastChart.width - 4}
                   y={y + 3}
@@ -967,7 +971,8 @@ function SpendingForecastChart({
             <SvgText
               fill={theme.dangerText}
               fontSize={9}
-              fontWeight="900"
+              fontFamily={chartFont.fontFamily}
+              fontWeight={chartFont.fontWeight === "normal" ? "normal" : "500"}
               textAnchor={actualLabelAnchor}
               x={actualLabelX}
               y={actualEndY + 3}
@@ -992,7 +997,8 @@ function SpendingForecastChart({
             <SvgText
               fill={theme.primary}
               fontSize={9}
-              fontWeight="900"
+              fontFamily={chartFont.fontFamily}
+              fontWeight={chartFont.fontWeight === "normal" ? "normal" : "500"}
               textAnchor={forecastEndLabelAnchor}
               x={forecastEndLabelX}
               y={Math.max(endY - 8, forecastChart.top + 10)}
@@ -1010,11 +1016,11 @@ function SpendingForecastChart({
           />
           {xAxisDays.map((day) => {
             const x =
-              daysInMonth <= 1
+              chartRangeDays <= 1
                 ? forecastChart.left
-                : forecastChart.left + ((day - 1) / (daysInMonth - 1)) * (forecastChart.right - forecastChart.left);
+                : forecastChart.left + ((day - 1) / (chartRangeDays - 1)) * (forecastChart.right - forecastChart.left);
             const label =
-              day === 1 || day === daysInMonth
+              day === 1 || day === chartRangeDays || chartRangeDays > daysInMonth
                 ? (() => {
                     const date = new Date(chartBaseYear, chartBaseMonth, day);
 
@@ -1027,7 +1033,8 @@ function SpendingForecastChart({
                 key={day}
                 fill={theme.textSubtle}
                 fontSize={9}
-                fontWeight="700"
+                fontFamily={chartFont.fontFamily}
+                fontWeight={chartFont.fontWeight === "normal" ? "normal" : "500"}
                 textAnchor="middle"
                 x={x}
                 y={forecastChart.bottom + 18}
@@ -1039,9 +1046,10 @@ function SpendingForecastChart({
           <SvgText
             fill={theme.textMuted}
             fontSize={9}
-            fontWeight="800"
+            fontFamily={chartFont.fontFamily}
+            fontWeight={chartFont.fontWeight === "normal" ? "normal" : "500"}
             textAnchor="middle"
-            x={asOfX}
+            x={Math.max(forecastChart.left + 20, Math.min(asOfX, forecastChart.right - 20))}
             y={forecastChart.top - 7}
           >
             Hiện tại
@@ -1058,30 +1066,23 @@ function SpendingForecastChart({
           <Text style={styles.forecastLegendText}>{forecastLabel}</Text>
         </View>
       </View>
-      {forecastStatus && forecastStatus !== "ok" ? (
-        <Text style={styles.forecastNote}>Dự đoán đang ở trạng thái {forecastStatus}.</Text>
+      {forecastAsOf && !forecastInCurrentMonth ? (
+        <Text style={styles.forecastNote}>Dự báo thuộc tháng trước. Bấm Phân tích để cập nhật.</Text>
+      ) : null}
+      {hasForecastData ? (
+        <Text style={styles.forecastNote}>
+          Biểu đồ thể hiện chi tiêu lũy kế từ đầu tháng; số Dự kiến phía trên chỉ tính{" "}
+          {forecastMetadata?.forecastHorizonDays ?? dailyForecasts.length} ngày tương lai.
+        </Text>
+      ) : null}
+      {forecastInCurrentMonth && forecastStatus && forecastStatus !== "ok" ? (
+        <Text style={styles.forecastNote}>
+          {/^Mean(14|30|90)$/.test(forecastMetadata?.model ?? "")
+            ? `Phần dự kiến dùng trung bình ${forecastMetadata?.lookbackDays} ngày gần nhất thay cho mô hình dự báo.`
+            : "Phần dự kiến là ước lượng từ lịch sử hiện có vì mô hình chưa sẵn sàng hoặc dữ liệu chưa đủ điều kiện."}
+        </Text>
       ) : null}
     </View>
-  );
-}
-
-// Tài khoản trong Tổng số dư
-function HeroAccountRow({ account, currency }: { account: FinancialAccount; currency: string }) {
-  const styles = useHomeStyles();
-  const meta = accountTypeMeta[account.type] || { color: "#8fa49a", icon: "●", label: "Ví" };
-
-  return (
-    <Pressable style={styles.heroAccountRow} onPress={() => router.push("/account")}>
-      <View style={[styles.heroAccountIcon, { backgroundColor: `${meta.color}33` }]}>
-        <Text style={[styles.heroAccountIconText, { color: meta.color }]}>{meta.icon}</Text>
-      </View>
-      <Text numberOfLines={1} style={styles.heroAccountName}>
-        {account.name}
-      </Text>
-      <Text style={styles.heroAccountBalance}>
-        {formatMoney(getAccountCurrentBalance(account), account.currency || currency)}
-      </Text>
-    </Pressable>
   );
 }
 
@@ -1096,14 +1097,10 @@ function CategoryRow({
   index: number;
 }) {
   const styles = useHomeStyles();
-  const colors = ["#3557a4", "#c05b3e", "#1b8f5a", "#7c61d9"];
-  const color = colors[index % colors.length];
 
   return (
     <View style={[styles.categoryRow, index > 0 && styles.rowDivider]}>
-      <View style={[styles.categoryIcon, { backgroundColor: `${color}18` }]}>
-        <Text style={[styles.categoryIconText, { color }]}>{category.icon?.charAt(0).toUpperCase() ?? "?"}</Text>
-      </View>
+      <CategoryIconBadge icon={category.icon} name={category.categoryName} type="Expense" style={styles.categoryIcon} />
       <View style={styles.categoryMain}>
         <Text numberOfLines={1} style={styles.categoryName}>
           {category.categoryName}
@@ -1131,27 +1128,33 @@ function TransactionRow({
 }) {
   const styles = useHomeStyles();
   const positive = isIncome(transaction.type);
-  const signedAmount = getSignedAmount(transaction);
-  const title = category?.name ?? getCategoryFallback(transaction.type);
+  const transfer = isTransferTransaction(transaction);
+  const title = transfer
+    ? positive
+      ? "Chuyển tiền vào ví"
+      : "Chuyển tiền ra khỏi ví"
+    : (category?.name ?? getCategoryFallback(transaction.type));
 
   return (
     <View style={styles.transactionRow}>
-      <View style={[styles.transactionIcon, positive ? styles.incomeIcon : styles.expenseIcon]}>
-        <Text style={[styles.transactionIconText, positive ? styles.positiveText : styles.negativeText]}>
-          {positive ? "↗" : "↘"}
-        </Text>
-      </View>
+      <CategoryIconBadge
+        icon={category?.icon}
+        name={category?.name || transaction.categoryName}
+        type={transaction.type}
+        transferId={transaction.transferId}
+        style={styles.transactionIcon}
+      />
       <View style={styles.transactionMain}>
         <Text numberOfLines={1} style={styles.transactionTitle}>
           {transaction.description || title}
         </Text>
         <Text numberOfLines={1} style={styles.transactionMeta}>
-          {formatDate(transaction.transactionDate)} · {account?.name ?? "Không rõ ví"}
+          {formatTransactionTime(transaction.transactionDate)} · {account?.name ?? "Không rõ ví"}
         </Text>
       </View>
       <Text style={[styles.transactionAmount, positive ? styles.positiveText : styles.negativeText]}>
-        {signedAmount > 0 ? "+" : "-"}
-        {formatMoney(Math.abs(signedAmount), account?.currency ?? currency)}
+        {positive ? "+" : "-"}
+        {formatMoney(Math.abs(transaction.amount), account?.currency ?? currency)}
       </Text>
     </View>
   );
@@ -1222,7 +1225,7 @@ function createStyles(theme: AppTheme) {
     headerCopy: { flex: 1, paddingRight: 12 },
     aiChatPlaceholder: { height: 40, width: 40 },
     aiChatOverlay: { position: "absolute", right: 32 },
-    userName: { color: theme.textInverse, fontSize: 24, fontWeight: "900" },
+    userName: { color: theme.textInverse, fontSize: 24, fontWeight: "600" },
     aiChatButton: {
       alignItems: "center",
       backgroundColor: "rgba(255,255,255,0.22)",
@@ -1231,8 +1234,8 @@ function createStyles(theme: AppTheme) {
       justifyContent: "center",
       width: 40,
     },
-    heroLabel: { color: theme.textInverse, fontSize: 14, fontWeight: "800", opacity: 0.82 },
-    heroBalance: { color: theme.textInverse, fontSize: 34, fontWeight: "900", letterSpacing: 0, marginTop: 6 },
+    heroLabel: { color: theme.textInverse, fontSize: 14, fontWeight: "600", opacity: 0.82 },
+    heroBalance: { color: theme.textInverse, fontSize: 34, fontWeight: "600", letterSpacing: 0, marginTop: 6 },
     heroStats: { flexDirection: "row", gap: 10, marginBottom: 14, marginTop: -32 },
     metricPill: {
       borderRadius: 8,
@@ -1249,8 +1252,8 @@ function createStyles(theme: AppTheme) {
     metricGood: { backgroundColor: theme.goodBackground },
     metricNeutral: { backgroundColor: theme.cardAlt },
     metricWarn: { backgroundColor: theme.warningBackground },
-    metricLabel: { color: theme.textMuted, fontSize: 11, fontWeight: "800" },
-    metricValue: { color: theme.text, fontSize: 13, fontWeight: "900", marginTop: 6 },
+    metricLabel: { color: theme.textMuted, fontSize: 11, fontWeight: "600" },
+    metricValue: { color: theme.text, fontSize: 13, fontWeight: "600", marginTop: 6 },
     errorCard: {
       backgroundColor: theme.warningBackground,
       borderColor: theme.warning,
@@ -1259,7 +1262,7 @@ function createStyles(theme: AppTheme) {
       marginTop: 14,
       padding: 14,
     },
-    errorTitle: { color: theme.warning, fontSize: 14, fontWeight: "900" },
+    errorTitle: { color: theme.warning, fontSize: 14, fontWeight: "600" },
     errorText: { color: theme.textMuted, fontSize: 13, lineHeight: 18, marginTop: 4 },
     loadingCard: {
       alignItems: "center",
@@ -1269,7 +1272,7 @@ function createStyles(theme: AppTheme) {
       marginTop: 16,
       padding: 28,
     },
-    loadingText: { color: theme.textMuted, fontSize: 13, fontWeight: "700" },
+    loadingText: { color: theme.textMuted, fontSize: 13, fontWeight: "600" },
     aiCard: {
       backgroundColor: theme.card,
       borderColor: theme.border,
@@ -1280,7 +1283,7 @@ function createStyles(theme: AppTheme) {
     },
     aiHeader: { alignItems: "center", flexDirection: "row", justifyContent: "space-between" },
     aiHeaderActions: { alignItems: "center", flexDirection: "row", gap: 8 },
-    aiEyebrow: { color: theme.textMuted, fontSize: 10, fontWeight: "900", letterSpacing: 0.5 },
+    aiEyebrow: { color: theme.text, fontSize: 11, fontWeight: "700", letterSpacing: 0.5 },
     aiAnalyzeButton: {
       alignItems: "center",
       backgroundColor: theme.primaryPressed,
@@ -1292,18 +1295,24 @@ function createStyles(theme: AppTheme) {
       paddingVertical: 6,
     },
     aiAnalyzeButtonDisabled: { opacity: 0.68 },
-    aiAnalyzeText: { color: theme.primary, fontSize: 11, fontWeight: "900" },
+    aiAnalyzeText: { color: theme.primary, fontSize: 11, fontWeight: "600" },
     aiBadge: { borderRadius: 12, paddingHorizontal: 9, paddingVertical: 5 },
     aiBadgeHealthy: { backgroundColor: theme.goodBackground },
+    aiBadgeUnknown: { backgroundColor: theme.border },
     aiBadgeWarning: { backgroundColor: theme.warningBackground },
     aiBadgeCritical: { backgroundColor: `${theme.danger}22` },
-    aiBadgeText: { color: theme.text, fontSize: 11, fontWeight: "900" },
-    aiStatsRow: { flexDirection: "row", gap: 16, marginTop: 12 },
-    aiLabel: { color: theme.textMuted, fontSize: 11, fontWeight: "700" },
-    aiRate: { color: theme.primary, fontSize: 24, fontWeight: "900", marginTop: 3 },
-    aiRecommendation: { borderLeftColor: theme.primary, borderLeftWidth: 2, flex: 1, paddingLeft: 12 },
-    aiRecommendationTitle: { color: theme.text, fontSize: 12, fontWeight: "900" },
-    aiRecommendationText: { color: theme.textMuted, fontSize: 12, lineHeight: 17, marginTop: 3 },
+    aiBadgeText: { color: theme.text, fontSize: 11, fontWeight: "600" },
+    aiMetricsRow: { alignItems: "center", flexDirection: "row", marginTop: 10, paddingVertical: 4 },
+    aiMetricColumn: { flex: 1, justifyContent: "center", minWidth: 0 },
+    aiReserveColumn: { paddingLeft: 12 },
+    aiMetricDivider: { backgroundColor: theme.border, width: StyleSheet.hairlineWidth },
+    aiMetricHeading: { color: theme.textMuted, fontSize: 9, fontWeight: "700", letterSpacing: 0.35 },
+    aiCompareValue: { fontSize: 15, fontWeight: "600", marginTop: 3 },
+    aiReserveValueRow: { alignItems: "baseline", flexDirection: "row", gap: 4 },
+    aiRecommendationsSection: { marginTop: 8 },
+    aiLabel: { color: theme.textMuted, fontSize: 11, fontWeight: "600" },
+    aiRate: { color: theme.primary, fontSize: 24, fontWeight: "700" },
+    aiReserveUnit: { color: theme.textMuted, fontSize: 11, fontWeight: "500" },
     aiSkeletonTitle: { backgroundColor: theme.cardAlt, borderRadius: 4, height: 12, width: "32%" },
     aiSkeletonLine: { backgroundColor: theme.cardAlt, borderRadius: 4, height: 24, marginTop: 12, width: "22%" },
     aiSkeletonLineShort: { backgroundColor: theme.cardAlt, borderRadius: 4, height: 10, marginTop: 8, width: "68%" },
@@ -1314,8 +1323,8 @@ function createStyles(theme: AppTheme) {
       marginBottom: 10,
       marginTop: 22,
     },
-    sectionTitle: { color: theme.text, fontSize: 17, fontWeight: "900" },
-    sectionAction: { color: theme.primary, fontSize: 13, fontWeight: "900" },
+    sectionTitle: { ...Typography.section, color: theme.text },
+    sectionAction: { color: theme.primary, fontSize: 13, fontWeight: "600" },
     heroAccountsList: {
       marginTop: 4,
     },
@@ -1323,63 +1332,44 @@ function createStyles(theme: AppTheme) {
       flexDirection: "row",
       justifyContent: "space-between",
       alignItems: "center",
-      marginBottom: 12,
+      gap: 12,
+      marginBottom: 8,
+    },
+    heroAccountsHeading: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 8 },
+    heroAccountsManage: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: 2 },
+    heroAccountsAction: { ...Typography.caption, color: theme.primary, fontWeight: "600" },
+    heroAccountsCount: {
+      ...Typography.caption,
+      color: theme.textMuted,
+      backgroundColor: theme.cardAlt,
+      borderRadius: 9,
+      paddingVertical: 3,
+      paddingHorizontal: 9,
     },
     heroAccountsTitle: {
+      ...Typography.label,
       color: theme.text,
-      fontSize: 13,
-      fontWeight: "800",
-    },
-    heroAccountsAction: {
-      color: theme.textMuted,
-      fontSize: 12,
-      fontWeight: "700",
+      fontSize: 14,
+      flexShrink: 1,
     },
     heroAccountsGrid: {
-      gap: 8,
-    },
-    heroAccountRow: {
-      flexDirection: "row",
-      alignItems: "center",
       backgroundColor: theme.card,
-      borderRadius: 6,
-      paddingVertical: 10,
+      borderWidth: 1,
+      borderColor: theme.border,
+      borderRadius: 16,
       paddingHorizontal: 12,
+      paddingVertical: 2,
     },
-    heroAccountIcon: {
-      alignItems: "center",
-      borderRadius: 15,
-      height: 30,
-      justifyContent: "center",
-      marginRight: 10,
-      width: 30,
-    },
-    heroAccountIconText: {
-      fontSize: 15,
-      fontWeight: "900",
-    },
-    heroAccountName: {
-      color: theme.text,
-      fontSize: 14,
-      fontWeight: "700",
-      flex: 1,
-      marginRight: 8,
-    },
-    heroAccountBalance: {
-      color: theme.text,
-      fontSize: 14,
-      fontWeight: "800",
-    },
+    heroAccountsEmpty: { ...Typography.small, color: theme.textMuted, paddingVertical: 16, textAlign: "center" },
     reportCard: {
       backgroundColor: theme.card,
       borderColor: theme.border,
-      borderRadius: 8,
+      borderRadius: 20,
       borderWidth: 1,
       paddingHorizontal: 16,
-      paddingBottom: 14,
-      paddingTop: 10,
+      paddingBottom: 10,
+      paddingTop: 12,
     },
-    reportLabel: { color: theme.textMuted, fontSize: 12, fontWeight: "800" },
     chartEmptyState: {
       alignItems: "center",
       backgroundColor: theme.cardAlt,
@@ -1389,21 +1379,60 @@ function createStyles(theme: AppTheme) {
       marginTop: 16,
       padding: 18,
     },
-    chartEmptyText: { color: theme.textSubtle, fontSize: 12, fontWeight: "700" },
-    forecastChartBlock: { marginTop: 0 },
-    forecastChartCanvas: { marginTop: 8 },
-    forecastDivider: { flexDirection: "row", gap: 6, marginTop: 10 },
-    forecastDividerActual: { backgroundColor: theme.dangerText, opacity: 0.34 },
-    forecastDividerPrediction: { backgroundColor: theme.primary, opacity: 0.28 },
-    forecastDividerSegment: { borderRadius: 2, flex: 1, height: 2 },
+    chartEmptyText: { color: theme.textSubtle, fontSize: 12, fontWeight: "600" },
+    forecastChartBlock: { width: "100%" },
+    forecastChartCanvas: { marginTop: 8, width: "100%", aspectRatio: forecastChart.width / forecastChart.svgHeight },
     forecastLegendDot: { borderRadius: 4, height: 8, width: 8 },
     forecastLegendItem: { alignItems: "center", flexDirection: "row", gap: 6 },
-    forecastLegendRow: { flexDirection: "row", gap: 14, marginTop: 8 },
-    forecastLegendText: { color: theme.textSubtle, fontSize: 11, fontWeight: "800" },
-    forecastNote: { color: theme.textSubtle, fontSize: 11, fontWeight: "700", lineHeight: 16, marginTop: 8 },
-    forecastSummaryRight: { alignItems: "flex-end", flex: 1 },
-    forecastSummaryRow: { alignItems: "flex-start", flexDirection: "row", justifyContent: "space-between", gap: 12 },
-    forecastSummaryValue: { color: theme.text, fontSize: 16, fontWeight: "900", marginTop: 4 },
+    forecastLegendRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 20,
+      marginTop: 4,
+      paddingTop: 8,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: theme.border,
+    },
+    forecastLegendText: { ...Typography.caption, color: theme.textMuted, fontSize: 11 },
+    forecastNote: { color: theme.textSubtle, fontSize: 11, fontWeight: "600", lineHeight: 16, marginTop: 8 },
+    forecastSummaryRow: {
+      width: "100%",
+      flexDirection: "row",
+      alignItems: "stretch",
+      paddingBottom: 10,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: theme.border,
+    },
+    forecastSummaryItem: { width: "50%", maxWidth: "50%", flexGrow: 0, flexShrink: 0, minWidth: 0, paddingRight: 12 },
+    forecastSummaryPrediction: {
+      paddingRight: 0,
+      paddingLeft: 12,
+      borderLeftWidth: StyleSheet.hairlineWidth,
+      borderLeftColor: theme.border,
+    },
+    forecastSummaryHeading: { width: "100%", flexDirection: "row", alignItems: "center", gap: 5, minHeight: 16 },
+    forecastSummaryDot: { width: 5, height: 5, borderRadius: 3, flexShrink: 0 },
+    forecastSummaryLabel: { ...Typography.label, fontSize: 11, lineHeight: 16, color: theme.textMuted, flexShrink: 1 },
+    forecastSummaryAmountRow: {
+      width: "100%",
+      flexDirection: "row",
+      alignItems: "baseline",
+      gap: 3,
+      marginTop: 3,
+      minHeight: 26,
+    },
+    forecastSummaryValue: {
+      ...Typography.section,
+      color: theme.text,
+      fontSize: 18,
+      lineHeight: 26,
+      fontWeight: "600",
+      minWidth: 0,
+      flexShrink: 1,
+    },
+    forecastSummaryUnit: { ...Typography.caption, fontSize: 10, lineHeight: 14, color: theme.textMuted, flexShrink: 0 },
+    forecastSummaryCaption: { color: theme.textSubtle, fontSize: 10, lineHeight: 16, fontWeight: "400" },
     reportSummaryRow: {
       borderTopColor: theme.border,
       borderTopWidth: 1,
@@ -1412,8 +1441,8 @@ function createStyles(theme: AppTheme) {
       paddingTop: 14,
     },
     reportSummaryItem: { flex: 1 },
-    reportSummaryLabel: { color: theme.textSubtle, fontSize: 11, fontWeight: "800" },
-    reportSummaryValue: { fontSize: 15, fontWeight: "900", marginTop: 5 },
+    reportSummaryLabel: { color: theme.textSubtle, fontSize: 11, fontWeight: "600" },
+    reportSummaryValue: { fontSize: 15, fontWeight: "600", marginTop: 5 },
     categoryCard: {
       backgroundColor: theme.card,
       borderColor: theme.border,
@@ -1431,11 +1460,10 @@ function createStyles(theme: AppTheme) {
       marginRight: 12,
       width: 38,
     },
-    categoryIconText: { fontSize: 17, fontWeight: "900" },
     categoryMain: { flex: 1 },
-    categoryName: { color: theme.text, fontSize: 14, fontWeight: "900" },
-    categoryMeta: { color: theme.textSubtle, fontSize: 11, fontWeight: "700", marginTop: 3 },
-    categoryAmount: { color: theme.text, fontSize: 13, fontWeight: "900", marginLeft: 10 },
+    categoryName: { color: theme.text, fontSize: 14, fontWeight: "600" },
+    categoryMeta: { color: theme.textSubtle, fontSize: 11, fontWeight: "600", marginTop: 3 },
+    categoryAmount: { color: theme.text, fontSize: 13, fontWeight: "600", marginLeft: 10 },
     transactionCard: {
       backgroundColor: theme.card,
       borderColor: theme.border,
@@ -1459,17 +1487,14 @@ function createStyles(theme: AppTheme) {
       marginRight: 12,
       width: 38,
     },
-    incomeIcon: { backgroundColor: theme.goodBackground },
-    expenseIcon: { backgroundColor: theme.warningBackground },
-    transactionIconText: { fontSize: 18, fontWeight: "900" },
     transactionMain: { flex: 1 },
-    transactionTitle: { color: theme.text, fontSize: 14, fontWeight: "900" },
-    transactionMeta: { color: theme.textSubtle, fontSize: 11, fontWeight: "700", marginTop: 4 },
-    transactionAmount: { fontSize: 13, fontWeight: "900", marginLeft: 10 },
+    transactionTitle: { ...Typography.label, color: theme.text },
+    transactionMeta: { ...Typography.caption, color: theme.textSubtle, marginTop: 4 },
+    transactionAmount: { ...Typography.label, marginLeft: 10, fontWeight: "600" },
     positiveText: { color: theme.goodText },
     negativeText: { color: theme.dangerText },
     emptyState: { alignItems: "center", flex: 1, padding: 22 },
-    emptyTitle: { color: theme.text, fontSize: 15, fontWeight: "900", textAlign: "center" },
+    emptyTitle: { color: theme.text, fontSize: 15, fontWeight: "600", textAlign: "center" },
     emptyText: { color: theme.textSubtle, fontSize: 12, lineHeight: 18, marginTop: 5, textAlign: "center" },
   });
 }
